@@ -40,13 +40,13 @@ Generate an encryption key privately using a cryptographic tool, for example `op
 
 The function requests only `gmail.readonly`. Sync queries use India-local date boundaries and an allowlist of bank/merchant domains. An optional Gmail filter lets the owner target another sender. Gmail does not execute payments, modify mail, or delete messages.
 
-Each batch checks at most ten messages. Message IDs are the source identities. Existing imported messages are skipped. Text/plain bodies are preferred; HTML is stripped to inert text. Attachments are not downloaded. No raw message body is saved to the database.
+**Sync emails** fetches pages of ten messages until the date range is done, up to 300 messages per click. Rows missing a date, amount, or merchant stay unselected until completed. Message IDs are the source identities. Existing imported messages are skipped. Text/plain bodies are preferred; HTML is stripped to inert text. Attachments are not downloaded. No raw message body is saved to the database.
 
 Rules extract common currency, date, merchant, debit/credit, refund, and repayment patterns. Ambiguous/unrecognized messages are returned for manual review. When optional AI assistance is available, extracted records still require preview and confirmation. Do not assume every issuer email format is recognized correctly: validate with real anonymized fixtures before trusting a new sender layout.
 
 When the owner selects **Send alerts that rules could not parse to Gemini**, the function sends one bounded request per page with the unresolved messages. Source IDs must match an unresolved message before an AI draft replaces it. If AI fails, the rules/manual-review drafts are retained with a warning.
 
-The page token is a short-lived UI continuation, not a background job. Reloading restarts the date range; message-ID deduplication prevents reimporting saved messages. Deselect unresolved rows to continue, or finish them before saving.
+Settings show the connected address on the Gmail tab. The page token is a short-lived UI continuation, not a background job. Reloading restarts the date range; message-ID deduplication prevents reimporting saved messages. Deselect unresolved rows to continue, or finish them before saving.
 
 ## Optional AI behavior
 

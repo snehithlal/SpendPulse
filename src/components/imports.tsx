@@ -22,6 +22,9 @@ import {
   type TransactionDraft,
 } from '@/lib/schema';
 
+type GmailStatus = { connected: boolean; connectedAt?: string; email?: string; problem?: string };
+const isComplete = (draft: TransactionDraft) =>
+  !!draft.date && !!draft.amountPaise && !!draft.merchant;
 type Candidate = { id: string; draft: TransactionDraft; selected: boolean; sourceKey: string };
 export const Imports = ({
   data,
@@ -66,6 +69,36 @@ export const Imports = ({
   const [cursor, setCursor] = useState<string | null>(null);
   const [gmailQuery, setGmailQuery] = useState('');
   const [gmailUseAI, setGmailUseAI] = useState(false);
+  const [gmail, setGmail] = useState<GmailStatus | null>(null);
+  const [gmailMessage, setGmailMessage] = useState('Checking Gmail connection…');
+  useEffect(() => {
+    // Google returns here as ?gmail=connected or ?gmail=cancelled.
+    const url = new URL(window.location.href);
+    const outcome = url.searchParams.get('gmail');
+    if (!outcome) return;
+    setTab('gmail');
+    setNotice(outcome === 'connected' ? 'Gmail connected.' : 'Gmail connection cancelled.');
+    url.searchParams.delete('gmail');
+    window.history.replaceState(window.history.state, '', url);
+  }, []);
+  useEffect(() => {
+    if (tab !== 'gmail' || mode !== 'cloud') return;
+    let active = true;
+    setGmailMessage('Checking Gmail connection…');
+    callIntegration('gmail-status')
+      .then((result) => {
+        if (active) setGmail(result);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setGmailMessage(
+          `Could not check the Gmail connection. ${error instanceof Error ? error.message : ''}`,
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, mode]);
   useEffect(
     () => () => {
       abort.current?.abort();
@@ -109,7 +142,12 @@ export const Imports = ({
           },
           data.transactions,
         );
-        return { id: crypto.randomUUID(), draft: value, selected: !duplicate, sourceKey };
+        return {
+          id: crypto.randomUUID(),
+          draft: value,
+          selected: !duplicate && isComplete(value),
+          sourceKey,
+        };
       }),
     );
   };
@@ -236,31 +274,48 @@ export const Imports = ({
     setBusy(true);
     setError(null);
     setNotice('');
+    const drafts: TransactionDraft[] = [];
+    let page = cursor;
+    let processed = 0;
+    let unresolved = 0;
+    let warning = '';
     try {
-      const result = await callIntegration('gmail-sync', {
-        from,
-        to,
-        cursor,
-        query: gmailQuery,
-        useAI: gmailUseAI && data.preferences.aiEnabled,
-      });
-      updateCandidates(result.drafts || [], 'gmail');
-      setCursor(result.nextPageToken || null);
-      setNotice(
-        `${result.processed || 0} messages checked. ${result.unresolved || 0} could not be parsed.${result.nextPageToken ? ' Review and save this batch, then load the next.' : ''} ${result.aiWarning || ''}`,
-      );
+      // Fetch every page in one go; the cap keeps a very wide date range bounded.
+      for (let batch = 0; batch < 30; batch++) {
+        const result = await callIntegration('gmail-sync', {
+          from,
+          to,
+          cursor: page,
+          query: gmailQuery,
+          useAI: gmailUseAI && data.preferences.aiEnabled,
+        });
+        drafts.push(...(result.drafts || []));
+        processed += result.processed || 0;
+        unresolved += result.unresolved || 0;
+        warning = result.aiWarning || warning;
+        page = result.nextPageToken || null;
+        setNotice(`Checking messages… ${processed} so far.`);
+        if (!page) break;
+      }
     } catch (error) {
       setError(error);
-    } finally {
-      setBusy(false);
     }
+    // Keep whatever arrived, even if a later page failed.
+    if (processed) {
+      updateCandidates(drafts, 'gmail');
+      setCursor(page);
+      setNotice(
+        `${processed} messages checked. ${unresolved} could not be parsed.${page ? ' Save these, then load more.' : ''} ${warning}`,
+      );
+    }
+    setBusy(false);
   };
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
       const importId = crypto.randomUUID();
-      const selected = candidates.filter((row) => row.selected);
+      const selected = candidates.filter((row) => row.selected && isComplete(row.draft));
       if (!selected.length) throw new Error('Select at least one entry.');
       const entries = selected.map((row) =>
         transactionSchema.parse({
@@ -280,8 +335,12 @@ export const Imports = ({
         }),
       );
       await onImport(entries);
-      setCandidates([]);
-      setNotice(`${entries.length} transactions saved. You can undo this batch below.`);
+      // Rows still missing details stay on screen so they can be completed.
+      const remaining = candidates.filter((row) => !isComplete(row.draft));
+      setCandidates(remaining);
+      setNotice(
+        `${entries.length} transactions saved. You can undo this batch below.${remaining.length ? ` ${remaining.length} still need details.` : ''}`,
+      );
     } catch (error) {
       setError(error);
     } finally {
@@ -437,6 +496,17 @@ export const Imports = ({
                 Connect read-only Gmail access to import bank alerts and receipts. Your Gmail
                 connection is separate from your login.
               </p>
+              {mode === 'cloud' && (
+                <p className="notice" role="status">
+                  {!gmail
+                    ? gmailMessage
+                    : !gmail.connected
+                      ? 'Gmail is not connected.'
+                      : gmail.problem
+                        ? `Gmail connection needs attention. ${gmail.problem}`
+                        : `Connected to ${gmail.email} since ${new Date(gmail.connectedAt!).toLocaleDateString('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })}.`}
+                </p>
+              )}
               <div className="flex flex-wrap gap-3">
                 <button
                   className="button secondary"
@@ -451,7 +521,7 @@ export const Imports = ({
                   }}
                 >
                   <Mail size={16} />
-                  Connect Gmail
+                  {gmail?.connected ? 'Reconnect Gmail' : 'Connect Gmail'}
                 </button>
                 <button
                   className="text-link"
@@ -459,6 +529,7 @@ export const Imports = ({
                   onClick={async () => {
                     try {
                       await callIntegration('gmail-disconnect');
+                      setGmail({ connected: false });
                       setNotice('Gmail disconnected.');
                     } catch (error) {
                       setError(error);
@@ -528,7 +599,7 @@ export const Imports = ({
                 disabled={mode !== 'cloud' || busy || candidates.some((row) => row.selected)}
                 onClick={sync}
               >
-                {busy ? 'Checking messages…' : cursor ? 'Load next batch' : 'Sync emails'}
+                {busy ? 'Checking messages…' : cursor ? 'Load more' : 'Sync emails'}
               </button>
             </>
           )}
@@ -642,7 +713,7 @@ export const Imports = ({
           </div>
           <div className="px-6 pb-6 space-y-2">
             {candidates.map((row) => {
-              const valid = !!row.draft.date && !!row.draft.amountPaise && !!row.draft.merchant;
+              const valid = isComplete(row.draft);
               const duplicate = duplicateOf(
                 {
                   date: row.draft.date || '',
@@ -659,7 +730,7 @@ export const Imports = ({
                     aria-label={`Select ${row.draft.merchant || 'entry'}`}
                     type="checkbox"
                     checked={row.selected}
-                    disabled={!!duplicate?.exact}
+                    disabled={!valid || !!duplicate?.exact}
                     onChange={(event) =>
                       setCandidates(
                         candidates.map((entry) =>
@@ -742,7 +813,7 @@ export const Imports = ({
           onSave={async (entry) => {
             setCandidates(
               candidates.map((row) =>
-                row.id === selectedCandidate.id ? { ...row, draft: entry } : row,
+                row.id === selectedCandidate.id ? { ...row, draft: entry, selected: true } : row,
               ),
             );
           }}

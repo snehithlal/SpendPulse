@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import { extractMerchant } from './merchant.ts';
 
 const env = (name: string) => {
   const value = Deno.env.get(name);
@@ -72,6 +73,7 @@ const requestSchema = z.object({
     'parse',
     'insights',
     'gmail-connect',
+    'gmail-status',
     'gmail-disconnect',
     'gmail-sync',
   ]),
@@ -204,10 +206,7 @@ const ruleParseEmail = (subject: string, text: string, timestamp: string) => {
       combined,
     );
   if (!amount || !isTransaction) return null;
-  const merchant =
-    combined
-      .match(/(?:at|towards|to)\s+([A-Za-z][A-Za-z0-9 &'._-]{2,70})(?:\s+on\s|\n|\.|$)/i)?.[1]
-      ?.trim() || subject.slice(0, 120);
+  const merchant = extractMerchant(combined, subject);
   const kind = /refund|reversal/i.test(subject)
     ? 'refund'
     : /credit card.*payment|payment.*credit card|payment received.*card/i.test(combined)
@@ -343,6 +342,29 @@ Deno.serve(async (request: Request) => {
         login_hint: userData.user.email || '',
       });
       return json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${query}` });
+    }
+    if (input.action === 'gmail-status') {
+      const { data: secret, error } = await admin
+        .from('integration_secrets')
+        .select('encrypted_token, updated_at')
+        .eq('owner_id', ownerId)
+        .maybeSingle();
+      if (error) throw new Error('Could not check the Gmail connection.');
+      if (!secret) return json({ connected: false });
+      const status = { connected: true, connectedAt: secret.updated_at };
+      try {
+        const token = await tokenRequest({
+          refresh_token: await decrypt(secret.encrypted_token),
+          grant_type: 'refresh_token',
+        });
+        const profile = await fetchJSON('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
+          headers: { Authorization: `Bearer ${token.access_token}` },
+        });
+        return json({ ...status, email: profile.emailAddress });
+      } catch (error) {
+        const problem = error instanceof Error ? error.message : 'Could not reach Gmail.';
+        return json({ ...status, problem });
+      }
     }
     if (input.action === 'gmail-disconnect') {
       const { data: secret } = await admin
