@@ -2,6 +2,8 @@
 
 The frontend is a static export on both GitHub Pages and Vercel. Supabase is the optional private backend. Deploying the frontend alone gives working demo/local modes; Google login, Gmail, and AI require the additional backend setup below.
 
+For a step-by-step walkthrough, including creating the Google client ID and secret, see the [setup guide](setup.md).
+
 ## GitHub Pages
 
 1. Create a public repository and push this source to `main`. Do not add `node_modules`, `.env` files, real financial documents, or `out`.

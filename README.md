@@ -38,6 +38,7 @@ Open **Settings → Backend connection** for Supabase setup and **Settings → A
 | Guide | Read it for |
 | --- | --- |
 | [Documentation index](docs/README.md) | Suggested reading order and feature coverage |
+| [Setup guide](docs/setup.md) | Step-by-step Supabase, Google sign-in, hosting, and optional Gmail/AI |
 | [Installation](docs/installation.md) | Local setup, configuration, scripts, dependency policy |
 | [Architecture](docs/architecture.md) | Components, data model, trust boundaries, diagrams, accounting |
 | [Deployment](docs/deployment.md) | GitHub Pages, Vercel, and Supabase setup |

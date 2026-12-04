@@ -1,6 +1,6 @@
 # SpendPulse documentation
 
-Start with [installation](installation.md) to run the app. Read [architecture](architecture.md) before changing accounting, persistence, or authorization. Use [deployment](deployment.md) to publish the frontend and [integrations](integrations.md) to connect private services. The [testing guide](testing.md) defines acceptance checks; [handover](handover.md) is the maintainer checklist.
+Start with [installation](installation.md) to run the app, and follow the [setup guide](setup.md) to enable cloud mode. Read [architecture](architecture.md) before changing accounting, persistence, or authorization. Use [deployment](deployment.md) to publish the frontend and [integrations](integrations.md) to connect private services. The [testing guide](testing.md) defines acceptance checks; [handover](handover.md) is the maintainer checklist.
 
 ## Modes
 

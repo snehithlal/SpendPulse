@@ -9,7 +9,8 @@ export const metadata: Metadata = {
 const RootLayout = ({ children }: Readonly<{ children: React.ReactNode }>) => {
   return (
     <html lang="en">
-      <body>{children}</body>
+      {/* Extensions such as Grammarly add attributes to body before React hydrates. */}
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 };
