@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { extractMerchant } from './merchant.ts';
+import { parseAlert } from './alert.ts';
 
 const env = (name: string) => {
   const value = Deno.env.get(name);
@@ -197,35 +197,6 @@ const bodyText = (part: GmailPart): string => {
       .replace(/<[^>]+>/g, ' ')
       .replace(/&nbsp;/g, ' ');
   return '';
-};
-const ruleParseEmail = (subject: string, text: string, timestamp: string) => {
-  const combined = `${subject}\n${text}`;
-  const amount = combined.match(/(?:INR|Rs\.?|₹)\s*([\d,]+\.\d{1,2}|[\d,]+)/i);
-  const isTransaction =
-    /debited|credited|spent|paid|refund|reversal|transaction|order.*(?:confirmed|placed)/i.test(
-      combined,
-    );
-  if (!amount || !isTransaction) return null;
-  const merchant = extractMerchant(combined, subject);
-  const kind = /refund|reversal/i.test(subject)
-    ? 'refund'
-    : /credit card.*payment|payment.*credit card|payment received.*card/i.test(combined)
-      ? 'transfer'
-      : /credited/i.test(combined) && !/debited/i.test(combined)
-        ? 'income'
-        : 'expense';
-  const parsedDate = combined.match(/\b(\d{2})[-/](\d{2})[-/](\d{4})\b/);
-  const transactionDate = parsedDate
-    ? `${parsedDate[3]}-${parsedDate[2]}-${parsedDate[1]}`
-    : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
-        new Date(Number(timestamp)),
-      );
-  return draftSchema.parse({
-    merchant,
-    amountPaise: Math.round(Number(amount[1].replaceAll(',', '')) * 100),
-    date: transactionDate,
-    kind,
-  });
 };
 const defaultQuery =
   '{from:axis.bank.in from:hdfcbank.bank.in from:icici.bank.in from:icicibank.com from:federalbank.co.in from:cred.club from:dcb.bank.in from:amazon.in from:amazonpay.in from:flipkart.com from:swiggy.in from:swiggy.com from:zomato.com from:zeptonow.com from:zepto.com from:blinkit.com from:uber.com from:rapido.bike from:redbus.in from:google.com}';
@@ -468,7 +439,8 @@ Deno.serve(async (request: Request) => {
             (header: { name: string }) => header.name.toLowerCase() === 'subject',
           )?.value || 'Gmail transaction';
         const text = bodyText(detail.payload).slice(0, 12000) || detail.snippet || '';
-        const draft = ruleParseEmail(subject, text, detail.internalDate);
+        // One unexpected email must stay reviewable rather than fail the whole page.
+        const draft = draftSchema.safeParse(parseAlert(subject, text, detail.internalDate)).data;
         if (!draft) {
           unresolved++;
           unparsed.push({
