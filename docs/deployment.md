@@ -31,7 +31,7 @@ In another terminal, run `TEST_BASE_URL=http://127.0.0.1:3001/spendpulse/ npm ru
 ## Vercel
 
 1. Import the same Git repository into Vercel.
-2. Use the Next.js preset and Node.js 26 LTS. The committed `vercel.json` selects `npm run build` and output directory `out`.
+2. Use the Next.js preset and Node.js 26 LTS. The committed `vercel.json` selects `npm run build`. It keeps the output directory at the Next.js default, `.next`: Vercel detects the static export itself, and setting it to `out` fails the build.
 3. Set `NEXT_PUBLIC_BASE_PATH` to empty. Add the two public Supabase variables if cloud mode is required.
 4. Deploy. The application stays static; it does not migrate private functions into Vercel.
 5. Add the production Vercel/custom-domain URL to Supabase Auth redirects and backend `ALLOWED_ORIGINS`. Set `APP_URL` to the canonical production frontend URL for Gmail callbacks.
