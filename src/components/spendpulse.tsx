@@ -93,6 +93,7 @@ const App = () => {
       }
       if (event === 'SIGNED_OUT') {
         client.removeQueries({ queryKey: ['finance', 'cloud'] });
+        client.removeQueries({ queryKey: ['gmail'] });
         setMode('local');
         localStorage.setItem('spendpulse:mode', 'local');
       }

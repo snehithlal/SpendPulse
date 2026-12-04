@@ -1,28 +1,29 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
 import { Camera, Check, FileUp, Mail, RotateCw, Scissors, Sparkles, Upload, X } from 'lucide-react';
-import { ErrorNotice } from './ui';
-import { TransactionEditor } from './transaction-editor';
+import { useEffect, useRef, useState } from 'react';
+import { useGmail } from '@/hooks/use-gmail';
 import {
+  type ColumnMapping,
+  type DocumentResult,
   fileHash,
   guessMapping,
   mapStatementRows,
   parseStatementText,
   readDocument,
-  type ColumnMapping,
-  type DocumentResult,
 } from '@/lib/documents';
+import { duplicateOf } from '@/lib/finance';
 import { parseReceipt } from '@/lib/parser';
 import { callIntegration, type StorageMode } from '@/lib/repository';
-import { duplicateOf, today } from '@/lib/finance';
 import {
-  transactionSchema,
   type AppData,
   type Transaction,
   type TransactionDraft,
+  transactionSchema,
 } from '@/lib/schema';
+import { GmailPanel } from './gmail-panel';
+import { TransactionEditor } from './transaction-editor';
+import { ErrorNotice } from './ui';
 
-type GmailStatus = { connected: boolean; connectedAt?: string; email?: string; problem?: string };
 const isComplete = (draft: TransactionDraft) =>
   !!draft.date && !!draft.amountPaise && !!draft.merchant;
 type Candidate = { id: string; draft: TransactionDraft; selected: boolean; sourceKey: string };
@@ -64,13 +65,8 @@ export const Imports = ({
   const [notice, setNotice] = useState('');
   const [hash, setHash] = useState('');
   const abort = useRef<AbortController | null>(null);
-  const [from, setFrom] = useState(`${today().slice(0, 7)}-01`);
-  const [to, setTo] = useState(today());
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [gmailQuery, setGmailQuery] = useState('');
-  const [gmailUseAI, setGmailUseAI] = useState(false);
-  const [gmail, setGmail] = useState<GmailStatus | null>(null);
-  const [gmailMessage, setGmailMessage] = useState('Checking Gmail connection…');
+  const gmail = useGmail({ mode, active: tab === 'gmail' });
+  const working = busy || gmail.busy;
   useEffect(() => {
     // Google returns here as ?gmail=connected or ?gmail=cancelled.
     const url = new URL(window.location.href);
@@ -81,24 +77,6 @@ export const Imports = ({
     url.searchParams.delete('gmail');
     window.history.replaceState(window.history.state, '', url);
   }, []);
-  useEffect(() => {
-    if (tab !== 'gmail' || mode !== 'cloud') return;
-    let active = true;
-    setGmailMessage('Checking Gmail connection…');
-    callIntegration('gmail-status')
-      .then((result) => {
-        if (active) setGmail(result);
-      })
-      .catch((error) => {
-        if (!active) return;
-        setGmailMessage(
-          `Could not check the Gmail connection. ${error instanceof Error ? error.message : ''}`,
-        );
-      });
-    return () => {
-      active = false;
-    };
-  }, [tab, mode]);
   useEffect(
     () => () => {
       abort.current?.abort();
@@ -271,44 +249,31 @@ export const Imports = ({
     }
   };
   const sync = async () => {
-    setBusy(true);
     setError(null);
     setNotice('');
-    const drafts: TransactionDraft[] = [];
-    let page = cursor;
-    let processed = 0;
-    let unresolved = 0;
-    let warning = '';
     try {
-      // Fetch every page in one go; the cap keeps a very wide date range bounded.
-      for (let batch = 0; batch < 30; batch++) {
-        const result = await callIntegration('gmail-sync', {
-          from,
-          to,
-          cursor: page,
-          query: gmailQuery,
-          useAI: gmailUseAI && data.preferences.aiEnabled,
-        });
-        drafts.push(...(result.drafts || []));
-        processed += result.processed || 0;
-        unresolved += result.unresolved || 0;
-        warning = result.aiWarning || warning;
-        page = result.nextPageToken || null;
-        setNotice(`Checking messages… ${processed} so far.`);
-        if (!page) break;
-      }
+      const result = await gmail.sync.mutateAsync({
+        useAI: gmail.search.useAI && data.preferences.aiEnabled,
+        onProgress: (processed) => setNotice(`Checking messages… ${processed} so far.`),
+      });
+      updateCandidates(result.drafts, 'gmail');
+      setError(result.error);
+      setNotice(
+        `${result.processed} messages checked. ${result.unresolved} could not be parsed.${result.cursor ? ' Save these, then load more.' : ''} ${result.warning}`,
+      );
+    } catch (error) {
+      setNotice('');
+      setError(error);
+    }
+  };
+  const disconnect = async () => {
+    setError(null);
+    try {
+      await gmail.disconnect.mutateAsync();
+      setNotice('Gmail disconnected.');
     } catch (error) {
       setError(error);
     }
-    // Keep whatever arrived, even if a later page failed.
-    if (processed) {
-      updateCandidates(drafts, 'gmail');
-      setCursor(page);
-      setNotice(
-        `${processed} messages checked. ${unresolved} could not be parsed.${page ? ' Save these, then load more.' : ''} ${warning}`,
-      );
-    }
-    setBusy(false);
   };
   const save = async () => {
     setBusy(true);
@@ -491,117 +456,15 @@ export const Imports = ({
               </p>
             </>
           ) : (
-            <>
-              <p className="text-sm text-muted">
-                Connect read-only Gmail access to import bank alerts and receipts. Your Gmail
-                connection is separate from your login.
-              </p>
-              {mode === 'cloud' && (
-                <p className="notice" role="status">
-                  {!gmail
-                    ? gmailMessage
-                    : !gmail.connected
-                      ? 'Gmail is not connected.'
-                      : gmail.problem
-                        ? `Gmail connection needs attention. ${gmail.problem}`
-                        : `Connected to ${gmail.email} since ${new Date(gmail.connectedAt!).toLocaleDateString('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })}.`}
-                </p>
-              )}
-              <div className="flex flex-wrap gap-3">
-                <button
-                  className="button secondary"
-                  disabled={mode !== 'cloud' || busy}
-                  onClick={async () => {
-                    try {
-                      const result = await callIntegration('gmail-connect');
-                      window.location.assign(result.url);
-                    } catch (error) {
-                      setError(error);
-                    }
-                  }}
-                >
-                  <Mail size={16} />
-                  {gmail?.connected ? 'Reconnect Gmail' : 'Connect Gmail'}
-                </button>
-                <button
-                  className="text-link"
-                  disabled={mode !== 'cloud' || busy}
-                  onClick={async () => {
-                    try {
-                      await callIntegration('gmail-disconnect');
-                      setGmail({ connected: false });
-                      setNotice('Gmail disconnected.');
-                    } catch (error) {
-                      setError(error);
-                    }
-                  }}
-                >
-                  Disconnect
-                </button>
-              </div>
-              {mode !== 'cloud' && (
-                <p className="notice">
-                  Sign in with Google in Settings to use Gmail. Local statement uploads work without
-                  an account.
-                </p>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                <label className="field">
-                  From
-                  <input
-                    type="date"
-                    value={from}
-                    onChange={(event) => {
-                      setFrom(event.target.value);
-                      setCursor(null);
-                    }}
-                  />
-                </label>
-                <label className="field">
-                  Through
-                  <input
-                    type="date"
-                    value={to}
-                    onChange={(event) => {
-                      setTo(event.target.value);
-                      setCursor(null);
-                    }}
-                  />
-                </label>
-              </div>
-              <label className="field">
-                Optional Gmail filter
-                <input
-                  value={gmailQuery}
-                  onChange={(event) => {
-                    setGmailQuery(event.target.value);
-                    setCursor(null);
-                  }}
-                  placeholder="from:alerts@axis.bank.in"
-                />
-                <small className="text-muted">
-                  Leave blank for the built-in bank and merchant filter.
-                </small>
-              </label>
-              {mode === 'cloud' && data.preferences.aiEnabled && (
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    checked={gmailUseAI}
-                    disabled={busy}
-                    onChange={(event) => setGmailUseAI(event.target.checked)}
-                  />
-                  Send alerts that rules could not parse to Gemini
-                </label>
-              )}
-              <button
-                className="button primary"
-                disabled={mode !== 'cloud' || busy || candidates.some((row) => row.selected)}
-                onClick={sync}
-              >
-                {busy ? 'Checking messages…' : cursor ? 'Load more' : 'Sync emails'}
-              </button>
-            </>
+            <GmailPanel
+              gmail={gmail}
+              mode={mode}
+              aiEnabled={data.preferences.aiEnabled}
+              disabled={working}
+              syncBlocked={candidates.some((row) => row.selected)}
+              onSync={sync}
+              onDisconnect={disconnect}
+            />
           )}
           <ErrorNotice error={error} />
           {notice && (
@@ -706,7 +569,7 @@ export const Imports = ({
                 missing details
               </p>
             </div>
-            <button className="button primary" disabled={busy} onClick={save}>
+            <button className="button primary" disabled={working} onClick={save}>
               <Check size={16} />
               Save selected
             </button>
